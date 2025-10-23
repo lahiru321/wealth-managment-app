@@ -2,26 +2,26 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { dataStore } from "@/lib/data-store"
+import { apiService, type AssetApiData } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 import { DataTable } from "@/components/data-table"
 
 const assetTypes = [
-  "Cash",
-  "Savings Account",
-  "Checking Account",
+  "Real Estate",
   "Stocks",
   "Bonds",
   "Mutual Funds",
-  "ETFs",
-  "Real Estate",
-  "Cryptocurrency",
+  "Savings Account",
+  "Checking Account",
+  "CD",
+  "Crypto",
+  "Precious Metals",
   "Other",
 ]
 
@@ -32,10 +32,42 @@ export function AssetForm() {
     type: "",
     interestRate: "",
   })
-  const [assets, setAssets] = useState(dataStore.getAssets())
+  const [assets, setAssets] = useState<AssetApiData[]>([])
+  const [loading, setLoading] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const { toast } = useToast()
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Load asset data on component mount
+  useEffect(() => {
+    loadAssetData()
+  }, [])
+
+  const loadAssetData = async () => {
+    setLoading(true)
+    try {
+      const response = await apiService.getAssets()
+      if (response.success && response.data) {
+        setAssets(response.data)
+      } else {
+        toast({
+          title: "Error",
+          description: "Failed to load asset data",
+          variant: "destructive",
+        })
+      }
+    } catch (error) {
+      console.error("Error loading asset data:", error)
+      toast({
+        title: "Error",
+        description: "Failed to load asset data. Please check if the backend is running.",
+        variant: "destructive",
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
     if (!formData.name || !formData.amount || !formData.type) {
@@ -47,21 +79,41 @@ export function AssetForm() {
       return
     }
 
-    const newAsset = dataStore.addAsset({
-      name: formData.name,
-      amount: Number.parseFloat(formData.amount),
-      type: formData.type,
-      interestRate: formData.interestRate ? Number.parseFloat(formData.interestRate) : undefined,
-      dateAdded: new Date(),
-    })
+    setSubmitting(true)
+    try {
+      const response = await apiService.createAsset({
+        name: formData.name,
+        assetType: formData.type,
+        currentValue: Number.parseFloat(formData.amount),
+        interestRate: formData.interestRate ? Number.parseFloat(formData.interestRate) : 0,
+      })
 
-    setAssets(dataStore.getAssets())
-    setFormData({ name: "", amount: "", type: "", interestRate: "" })
-
-    toast({
-      title: "Success",
-      description: "Asset added successfully!",
-    })
+      if (response.success && response.data) {
+        // Reload asset data to get the updated list
+        await loadAssetData()
+        setFormData({ name: "", amount: "", type: "", interestRate: "" })
+        
+        toast({
+          title: "Success",
+          description: "Asset added successfully!",
+        })
+      } else {
+        toast({
+          title: "Error",
+          description: response.message || "Failed to add asset",
+          variant: "destructive",
+        })
+      }
+    } catch (error) {
+      console.error("Error creating asset:", error)
+      toast({
+        title: "Error",
+        description: "Failed to add asset. Please check if the backend is running.",
+        variant: "destructive",
+      })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const formatCurrency = (amount: number) => {
@@ -83,14 +135,14 @@ export function AssetForm() {
 
   const columns = [
     { key: "name", label: "Asset Name" },
-    { key: "type", label: "Type" },
-    { key: "amount", label: "Value", render: (item: any) => formatCurrency(item.amount) },
+    { key: "assetType", label: "Type" },
+    { key: "currentValue", label: "Value", render: (item: AssetApiData) => formatCurrency(item.currentValue) },
     {
       key: "interestRate",
       label: "Interest Rate",
-      render: (item: any) => (item.interestRate ? `${item.interestRate}%` : "N/A"),
+      render: (item: AssetApiData) => (item.interestRate ? `${item.interestRate}%` : "N/A"),
     },
-    { key: "dateAdded", label: "Date Added", render: (item: any) => formatDate(item.dateAdded) },
+    { key: "createdAt", label: "Date Added", render: (item: AssetApiData) => formatDate(new Date(item.createdAt)) },
   ]
 
   return (
@@ -155,8 +207,8 @@ export function AssetForm() {
                 />
               </div>
             </div>
-            <Button type="submit" className="w-full">
-              Add Asset
+            <Button type="submit" className="w-full" disabled={submitting}>
+              {submitting ? "Adding..." : "Add Asset"}
             </Button>
           </form>
         </CardContent>
@@ -168,7 +220,13 @@ export function AssetForm() {
           <CardDescription>All your tracked assets and their current values.</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable data={assets} columns={columns} />
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="text-muted-foreground">Loading asset data...</div>
+            </div>
+          ) : (
+            <DataTable data={assets} columns={columns} />
+          )}
         </CardContent>
       </Card>
     </div>
