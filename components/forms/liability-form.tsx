@@ -2,13 +2,13 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { dataStore } from "@/lib/data-store"
+import { apiService, type LiabilityApiData } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 import { DataTable } from "@/components/data-table"
 
@@ -19,7 +19,7 @@ const liabilityTypes = [
   "Student Loan",
   "Business Loan",
   "Home Equity Loan",
-  "Payday Loan",
+  "Line of Credit",
   "Other",
 ]
 
@@ -30,10 +30,42 @@ export function LiabilityForm() {
     type: "",
     interestRate: "",
   })
-  const [liabilities, setLiabilities] = useState(dataStore.getLiabilities())
+  const [liabilities, setLiabilities] = useState<LiabilityApiData[]>([])
+  const [loading, setLoading] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const { toast } = useToast()
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Load liability data on component mount
+  useEffect(() => {
+    loadLiabilityData()
+  }, [])
+
+  const loadLiabilityData = async () => {
+    setLoading(true)
+    try {
+      const response = await apiService.getLiabilities()
+      if (response.success && response.data) {
+        setLiabilities(response.data)
+      } else {
+        toast({
+          title: "Error",
+          description: "Failed to load liability data",
+          variant: "destructive",
+        })
+      }
+    } catch (error) {
+      console.error("Error loading liability data:", error)
+      toast({
+        title: "Error",
+        description: "Failed to load liability data. Please check if the backend is running.",
+        variant: "destructive",
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
     if (!formData.name || !formData.amount || !formData.type || !formData.interestRate) {
@@ -45,21 +77,41 @@ export function LiabilityForm() {
       return
     }
 
-    const newLiability = dataStore.addLiability({
-      name: formData.name,
-      amount: Number.parseFloat(formData.amount),
-      type: formData.type,
-      interestRate: Number.parseFloat(formData.interestRate),
-      dateAdded: new Date(),
-    })
+    setSubmitting(true)
+    try {
+      const response = await apiService.createLiability({
+        name: formData.name,
+        type: formData.type,
+        balance: Number.parseFloat(formData.amount),
+        rate: Number.parseFloat(formData.interestRate),
+      })
 
-    setLiabilities(dataStore.getLiabilities())
-    setFormData({ name: "", amount: "", type: "", interestRate: "" })
-
-    toast({
-      title: "Success",
-      description: "Liability added successfully!",
-    })
+      if (response.success && response.data) {
+        // Reload liability data to get the updated list
+        await loadLiabilityData()
+        setFormData({ name: "", amount: "", type: "", interestRate: "" })
+        
+        toast({
+          title: "Success",
+          description: "Liability added successfully!",
+        })
+      } else {
+        toast({
+          title: "Error",
+          description: response.message || "Failed to add liability",
+          variant: "destructive",
+        })
+      }
+    } catch (error) {
+      console.error("Error creating liability:", error)
+      toast({
+        title: "Error",
+        description: "Failed to add liability. Please check if the backend is running.",
+        variant: "destructive",
+      })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const formatCurrency = (amount: number) => {
@@ -82,9 +134,9 @@ export function LiabilityForm() {
   const columns = [
     { key: "name", label: "Liability Name" },
     { key: "type", label: "Type" },
-    { key: "amount", label: "Outstanding Balance", render: (item: any) => formatCurrency(item.amount) },
-    { key: "interestRate", label: "Interest Rate", render: (item: any) => `${item.interestRate}%` },
-    { key: "dateAdded", label: "Date Added", render: (item: any) => formatDate(item.dateAdded) },
+    { key: "balance", label: "Outstanding Balance", render: (item: LiabilityApiData) => formatCurrency(item.balance) },
+    { key: "rate", label: "Interest Rate", render: (item: LiabilityApiData) => `${item.rate}%` },
+    { key: "createdAt", label: "Date Added", render: (item: LiabilityApiData) => formatDate(new Date(item.createdAt)) },
   ]
 
   return (
@@ -150,8 +202,8 @@ export function LiabilityForm() {
                 />
               </div>
             </div>
-            <Button type="submit" className="w-full">
-              Add Liability
+            <Button type="submit" className="w-full" disabled={submitting}>
+              {submitting ? "Adding..." : "Add Liability"}
             </Button>
           </form>
         </CardContent>
@@ -163,7 +215,13 @@ export function LiabilityForm() {
           <CardDescription>All your tracked debts and their outstanding balances.</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable data={liabilities} columns={columns} />
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="text-muted-foreground">Loading liability data...</div>
+            </div>
+          ) : (
+            <DataTable data={liabilities} columns={columns} />
+          )}
         </CardContent>
       </Card>
     </div>

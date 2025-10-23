@@ -2,12 +2,12 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { dataStore } from "@/lib/data-store"
+import { apiService, type CreditCardApiData } from "@/lib/api"
 import { useToast } from "@/hooks/use-toast"
 import { DataTable } from "@/components/data-table"
 
@@ -18,10 +18,42 @@ export function CreditCardForm() {
     interestRate: "",
     creditLimit: "",
   })
-  const [creditCards, setCreditCards] = useState(dataStore.getCreditCards())
+  const [creditCards, setCreditCards] = useState<CreditCardApiData[]>([])
+  const [loading, setLoading] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const { toast } = useToast()
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Load credit card data on component mount
+  useEffect(() => {
+    loadCreditCardData()
+  }, [])
+
+  const loadCreditCardData = async () => {
+    setLoading(true)
+    try {
+      const response = await apiService.getCreditCards()
+      if (response.success && response.data) {
+        setCreditCards(response.data)
+      } else {
+        toast({
+          title: "Error",
+          description: "Failed to load credit card data",
+          variant: "destructive",
+        })
+      }
+    } catch (error) {
+      console.error("Error loading credit card data:", error)
+      toast({
+        title: "Error",
+        description: "Failed to load credit card data. Please check if the backend is running.",
+        variant: "destructive",
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
     if (!formData.name || !formData.outstandingBalance || !formData.interestRate || !formData.creditLimit) {
@@ -33,21 +65,41 @@ export function CreditCardForm() {
       return
     }
 
-    const newCreditCard = dataStore.addCreditCard({
-      name: formData.name,
-      outstandingBalance: Number.parseFloat(formData.outstandingBalance),
-      interestRate: Number.parseFloat(formData.interestRate),
-      creditLimit: Number.parseFloat(formData.creditLimit),
-      dateAdded: new Date(),
-    })
+    setSubmitting(true)
+    try {
+      const response = await apiService.createCreditCard({
+        name: formData.name,
+        balance: Number.parseFloat(formData.outstandingBalance),
+        apr: Number.parseFloat(formData.interestRate),
+        creditLimit: Number.parseFloat(formData.creditLimit),
+      })
 
-    setCreditCards(dataStore.getCreditCards())
-    setFormData({ name: "", outstandingBalance: "", interestRate: "", creditLimit: "" })
-
-    toast({
-      title: "Success",
-      description: "Credit card added successfully!",
-    })
+      if (response.success && response.data) {
+        // Reload credit card data to get the updated list
+        await loadCreditCardData()
+        setFormData({ name: "", outstandingBalance: "", interestRate: "", creditLimit: "" })
+        
+        toast({
+          title: "Success",
+          description: "Credit card added successfully!",
+        })
+      } else {
+        toast({
+          title: "Error",
+          description: response.message || "Failed to add credit card",
+          variant: "destructive",
+        })
+      }
+    } catch (error) {
+      console.error("Error creating credit card:", error)
+      toast({
+        title: "Error",
+        description: "Failed to add credit card. Please check if the backend is running.",
+        variant: "destructive",
+      })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const formatCurrency = (amount: number) => {
@@ -70,18 +122,18 @@ export function CreditCardForm() {
   const columns = [
     { key: "name", label: "Card Name" },
     {
-      key: "outstandingBalance",
+      key: "balance",
       label: "Outstanding Balance",
-      render: (item: any) => formatCurrency(item.outstandingBalance),
+      render: (item: CreditCardApiData) => formatCurrency(item.balance),
     },
-    { key: "creditLimit", label: "Credit Limit", render: (item: any) => formatCurrency(item.creditLimit) },
-    { key: "interestRate", label: "Interest Rate", render: (item: any) => `${item.interestRate}%` },
+    { key: "creditLimit", label: "Credit Limit", render: (item: CreditCardApiData) => formatCurrency(item.creditLimit) },
+    { key: "apr", label: "Interest Rate", render: (item: CreditCardApiData) => `${item.apr}%` },
     {
-      key: "utilization",
+      key: "creditUtilization",
       label: "Utilization",
-      render: (item: any) => `${((item.outstandingBalance / item.creditLimit) * 100).toFixed(1)}%`,
+      render: (item: CreditCardApiData) => `${item.creditUtilization}%`,
     },
-    { key: "dateAdded", label: "Date Added", render: (item: any) => formatDate(item.dateAdded) },
+    { key: "createdAt", label: "Date Added", render: (item: CreditCardApiData) => formatDate(new Date(item.createdAt)) },
   ]
 
   return (
@@ -143,8 +195,8 @@ export function CreditCardForm() {
                 />
               </div>
             </div>
-            <Button type="submit" className="w-full">
-              Add Credit Card
+            <Button type="submit" className="w-full" disabled={submitting}>
+              {submitting ? "Adding..." : "Add Credit Card"}
             </Button>
           </form>
         </CardContent>
@@ -156,7 +208,13 @@ export function CreditCardForm() {
           <CardDescription>All your tracked credit cards and their current balances.</CardDescription>
         </CardHeader>
         <CardContent>
-          <DataTable data={creditCards} columns={columns} />
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <div className="text-muted-foreground">Loading credit card data...</div>
+            </div>
+          ) : (
+            <DataTable data={creditCards} columns={columns} />
+          )}
         </CardContent>
       </Card>
     </div>
